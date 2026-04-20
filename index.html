@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Slime Quest: Caleb Chronicles - Extreme Edition</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #050505;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        canvas {
+            background: radial-gradient(circle, #0d1b2a 0%, #000000 100%);
+            box-shadow: 0 0 100px rgba(0, 255, 0, 0.15);
+            max-width: 100%;
+            max-height: 100%;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #00ff00;
+            pointer-events: none;
+            text-shadow: 0 0 10px rgba(0,255,0,0.5);
+            z-index: 5;
+        }
+        #overlay, #escape-menu {
+            position: absolute;
+            inset: 0;
+            background: rgba(0,0,0,0.9);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            text-align: center;
+            z-index: 20;
+        }
+        #escape-menu {
+            display: none;
+            background: rgba(0,0,0,0.8);
+            backdrop-filter: blur(8px);
+        }
+        .btn {
+            background: #064e3b;
+            padding: 12px 40px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: 900;
+            margin-top: 15px;
+            transition: all 0.2s;
+            pointer-events: auto;
+            border: 2px solid #10b981;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            width: 250px;
+        }
+        .btn:hover { background: #10b981; color: black; box-shadow: 0 0 30px #10b981; transform: translateY(-3px); }
+        .btn-secondary { border-color: #4b5563; background: #1f2937; }
+        .btn-secondary:hover { background: #4b5563; color: white; box-shadow: 0 0 20px #4b5563; }
+       
+        .status-msg {
+            position: absolute;
+            top: 50%;
+            width: 100%;
+            text-align: center;
+            color: #fbbf24;
+            font-weight: 900;
+            font-style: italic;
+            pointer-events: none;
+            transform: translateY(-50%);
+            font-size: 4rem;
+            opacity: 0;
+            transition: opacity 0.3s;
+            z-index: 10;
+        }
+        #pause-hint {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            color: #4b5563;
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="ui-layer">
+        <div class="text-4xl font-black tracking-tighter">CALEB: SLIME MASTER</div>
+        <div id="target-info" class="text-2xl mt-1 font-bold uppercase border-b-2 border-current inline-block">Target: ---</div>
+        <div id="boss-ability" class="text-sm text-gray-400 mt-1 uppercase tracking-widest">---</div>
+        <div class="flex flex-col gap-1 mt-4">
+            <div class="text-xs uppercase font-bold text-gray-500">Player Integrity</div>
+            <div id="hp-bar" class="w-72 h-4 bg-gray-900 rounded-sm overflow-hidden border border-gray-700">
+                <div id="hp-fill" class="w-full h-full bg-green-500 transition-all duration-300"></div>
+            </div>
+            <div id="hp-text" class="text-right text-xs font-mono">100/100</div>
+        </div>
+    </div>
+
+    <div id="status-msg" class="status-msg"></div>
+    <div id="pause-hint">Press ESC to Pause</div>
+
+    <!-- Main Menu Overlay -->
+    <div id="overlay">
+        <h1 id="overlay-title" class="text-7xl font-black mb-4 text-green-500 italic">ULTRA SLIME</h1>
+        <p id="overlay-desc" class="text-lg max-w-lg px-4 text-gray-400 font-mono mb-6">
+            THE SQUAD HAS EVOLVED. <br>
+            MORYA AWAITS AT THE CENTER OF CHAOS.
+        </p>
+        <div id="start-btn" class="btn">INITIALIZE PROTOCOL</div>
+    </div>
+
+    <!-- Escape Menu -->
+    <div id="escape-menu">
+        <h2 class="text-5xl font-black text-white mb-8 italic">PAUSED</h2>
+        <div id="resume-btn" class="btn">RESUME MISSION</div>
+        <div id="restart-btn" class="btn btn-secondary">RESTART PROTOCOL</div>
+        <div id="quit-btn" class="btn btn-secondary">QUIT TO MENU</div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const startBtn = document.getElementById('start-btn');
+const resumeBtn = document.getElementById('resume-btn');
+const restartBtn = document.getElementById('restart-btn');
+const quitBtn = document.getElementById('quit-btn');
+const overlay = document.getElementById('overlay');
+const escMenu = document.getElementById('escape-menu');
+const hpFill = document.getElementById('hp-fill');
+const hpText = document.getElementById('hp-text');
+const targetInfo = document.getElementById('target-info');
+const bossAbility = document.getElementById('boss-ability');
+const statusMsg = document.getElementById('status-msg');
+
+// Game Settings
+let gameState = 'MENU';
+let player = { x: 0, y: 0, w: 40, h: 40, hp: 100, speed: 7.5, invuln: 0, inverted: 0, slowed: 0 };
+let projectiles = [];
+let particles = [];
+let keys = {};
+
+const bosses = [
+    { name: "Mukundh", hp: 300, color: '#ff4d4d', ability: "CONVERGING RINGS", desc: "Projectiles that close in" },
+    { name: "Vedarth Joshi", hp: 450, color: '#4d79ff', ability: "EVENT HORIZON", desc: "Lingering gravity singularities" },
+    { name: "Ayush Kum", hp: 600, color: '#ff4dff', ability: "PRE-EMPTIVE NEON BEAM", desc: "Sweeping beam with laser warning" },
+    { name: "K-dawg", hp: 800, color: '#ffff4d', ability: "FORCE WALLS", desc: "Energy barriers from the edges" },
+    { name: "Sause my meat", hp: 1000, color: '#ff944d', ability: "SLUDGE EXPLOSION", desc: "Viscous clouds and puddles" },
+    { name: "Morya", hp: 2500, color: '#ffffff', ability: "CHAOS FRAGMENTS", desc: "Everything, all at once", isFinal: true }
+];
+
+let currentBossIndex = 0;
+let activeBoss = null;
+
+function init() {
+    canvas.width = 900;
+    canvas.height = 750;
+    player.x = canvas.width / 2 - 20;
+    player.y = canvas.height - 120;
+}
+
+window.addEventListener('keydown', e => {
+    keys[e.code] = true;
+    if (e.code === 'Escape') togglePause();
+});
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+function togglePause() {
+    if (gameState === 'PLAYING') {
+        gameState = 'PAUSED';
+        escMenu.style.display = 'flex';
+    } else if (gameState === 'PAUSED') {
+        gameState = 'PLAYING';
+        escMenu.style.display = 'none';
+    }
+}
+
+startBtn.addEventListener('click', () => {
+    resetGame();
+    gameState = 'PLAYING';
+    overlay.style.display = 'none';
+});
+
+resumeBtn.addEventListener('click', togglePause);
+restartBtn.addEventListener('click', () => {
+    escMenu.style.display = 'none';
+    resetGame();
+    gameState = 'PLAYING';
+});
+quitBtn.addEventListener('click', () => {
+    escMenu.style.display = 'none';
+    overlay.style.display = 'flex';
+    gameState = 'MENU';
+    document.getElementById('overlay-title').innerText = "ULTRA SLIME";
+    document.getElementById('overlay-title').style.color = "#10b981";
+});
+
+function resetGame() {
+    player.hp = 100;
+    player.inverted = 0;
+    player.slowed = 0;
+    player.invuln = 0;
+    currentBossIndex = 0;
+    projectiles = [];
+    particles = [];
+    hpFill.style.width = '100%';
+    hpText.innerText = '100/100';
+    spawnBoss();
+}
+
+function spawnBoss() {
+    const data = bosses[currentBossIndex];
+    activeBoss = {
+        ...data,
+        maxHp: data.hp,
+        x: canvas.width / 2 - 60,
+        y: 100,
+        w: 140,
+        h: 140,
+        moveDir: 1,
+        timer: 0,
+        angle: 0,
+        beamActive: false,
+        beamWarning: false,
+        beamAngle: 0,
+        beamWarnTimer: 0
+    };
+    targetInfo.innerText = `Target: ${activeBoss.name}`;
+    targetInfo.style.color = activeBoss.color;
+    bossAbility.innerText = activeBoss.ability;
+    showStatus(activeBoss.name.toUpperCase());
+}
+
+function showStatus(txt) {
+    statusMsg.innerText = txt;
+    statusMsg.style.opacity = 1;
+    setTimeout(() => statusMsg.style.opacity = 0, 1500);
+}
+
+function spawnProjectile(x, y, vx, vy, color, size = 10, fromPlayer = false, type = 'normal') {
+    projectiles.push({ x, y, vx, vy, color, size, fromPlayer, type, life: 1, bounciness: 0 });
+}
+
+function createParticles(x, y, color, count = 20) {
+    for(let i=0; i<count; i++) {
+        particles.push({
+            x, y,
+            vx: (Math.random()-0.5)*15,
+            vy: (Math.random()-0.5)*15,
+            life: 1,
+            color,
+            size: Math.random() * 5 + 2
+        });
+    }
+}
+
+function update() {
+    if (gameState !== 'PLAYING') return;
+
+    // Player Movement
+    let currentSpeed = player.slowed > 0 ? player.speed * 0.4 : player.speed;
+    let moveX = 0;
+    if (keys['ArrowLeft'] || keys['KeyA']) moveX = -1;
+    if (keys['ArrowRight'] || keys['KeyD']) moveX = 1;
+   
+    if (player.inverted > 0) {
+        moveX *= -1;
+        player.inverted--;
+    }
+   
+    player.x += moveX * currentSpeed;
+    if (keys['ArrowUp'] || keys['KeyW']) player.y -= currentSpeed;
+    if (keys['ArrowDown'] || keys['KeyS']) player.y += currentSpeed;
+
+    player.slowed = Math.max(0, player.slowed - 1);
+    player.invuln = Math.max(0, player.invuln - 1);
+    player.x = Math.max(0, Math.min(canvas.width - player.w, player.x));
+    player.y = Math.max(canvas.height / 2, Math.min(canvas.height - player.h, player.y));
+
+    // Shooting
+    if (keys['Space']) {
+        if (projectiles.filter(p => p.fromPlayer).length < 15) {
+            spawnProjectile(player.x + player.w/2, player.y, 0, -15, '#00ff00', 5, true);
+        }
+    }
+
+    // Boss State
+    if (activeBoss) {
+        activeBoss.timer++;
+        activeBoss.angle += 0.05;
+        activeBoss.x += activeBoss.moveDir * (4 + currentBossIndex);
+        if (activeBoss.x <= 50 || activeBoss.x >= canvas.width - activeBoss.w - 50) activeBoss.moveDir *= -1;
+
+        const rate = activeBoss.isFinal ? 15 : 40 - (currentBossIndex * 3);
+
+        // Ayush Beam Logic
+        if (activeBoss.name === "Ayush Kum") {
+            if (activeBoss.timer % 180 === 0 && !activeBoss.beamWarning && !activeBoss.beamActive) {
+                activeBoss.beamWarning = true;
+                activeBoss.beamWarnTimer = 40;
+                activeBoss.beamAngle = Math.atan2(player.y - activeBoss.y, player.x - activeBoss.x);
+            }
+           
+            if (activeBoss.beamWarning) {
+                activeBoss.beamWarnTimer--;
+                if (activeBoss.beamWarnTimer <= 0) {
+                    activeBoss.beamWarning = false;
+                    activeBoss.beamActive = true;
+                    activeBoss.beamTimer = 60;
+                }
+            }
+
+            if (activeBoss.beamActive) {
+                activeBoss.beamTimer--;
+                activeBoss.beamAngle += Math.sin(activeBoss.timer * 0.1) * 0.02;
+                // REMOVED: spawnProjectile loop that was creating "dots" (hazard projectiles)
+               
+                if (activeBoss.beamTimer <= 0) activeBoss.beamActive = false;
+
+                if (player.invuln === 0) {
+                    let dx = player.x + player.w/2 - (activeBoss.x + activeBoss.w/2);
+                    let dy = player.y + player.h/2 - (activeBoss.y + activeBoss.h/2);
+                    let playerAngle = Math.atan2(dy, dx);
+                    let angleDiff = Math.abs(playerAngle - activeBoss.beamAngle);
+                   
+                    if (angleDiff < 0.05 && Math.sqrt(dx*dx + dy*dy) < 1100) damagePlayer(10);
+                }
+            }
+        }
+
+        // Generic Attack Cycles
+        if (activeBoss.timer % rate === 0) {
+            switch(activeBoss.name) {
+                case "Mukundh":
+                    if (activeBoss.timer % 120 === 0) {
+                        for(let i=0; i<6; i++){
+                            let a = (i/6) * Math.PI * 2;
+                            let px = player.x + Math.cos(a)*300;
+                            let py = player.y + Math.sin(a)*300;
+                            spawnProjectile(px, py, -Math.cos(a)*5, -Math.sin(a)*5, activeBoss.color);
+                        }
+                    } else {
+                        spawnProjectile(activeBoss.x + activeBoss.w/2, activeBoss.y + activeBoss.h, 0, 8, activeBoss.color);
+                    }
+                    break;
+                case "Vedarth Joshi":
+                    spawnProjectile(activeBoss.x + activeBoss.w/2, activeBoss.y + activeBoss.h, (Math.random()-0.5)*4, 4, '#4d79ff', 20, false, 'gravity');
+                    break;
+                case "K-dawg":
+                    if(activeBoss.timer % 100 === 0) {
+                        let side = Math.random() > 0.5 ? 0 : canvas.width;
+                        spawnProjectile(side, player.y + (Math.random()-0.5)*100, (side===0?1:-1)*6, 0, '#ffff4d', 40, false, 'bouncer');
+                    }
+                    break;
+                case "Sause my meat":
+                    spawnProjectile(activeBoss.x + activeBoss.w/2, activeBoss.y + activeBoss.h, (Math.random()-0.5)*10, 6, '#ff944d', 20, false, 'sause');
+                    break;
+                case "Morya":
+                    if(activeBoss.timer % 40 === 0) {
+                        spawnProjectile(Math.random()*canvas.width, Math.random()*canvas.height/2 + 350, 0, 0, 'white', 10, false, 'frag');
+                    }
+                    break;
+            }
+        }
+    }
+
+    // Projectiles Processing
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+        let p = projectiles[i];
+        p.x += p.vx || 0;
+        p.y += p.vy;
+
+        if (p.type === 'gravity') {
+            let dx = p.x - (player.x + player.w/2);
+            let dy = p.y - (player.y + player.h/2);
+            let dist = Math.sqrt(dx*dx + dy*dy);
+            if (dist < 300) {
+                let force = ((300 - dist) / 1800) * 0.15;
+                player.x += dx * force; player.y += dy * force;
+            }
+            p.life -= 0.002;
+            if(p.life < 0.1) projectiles.splice(i,1);
+        }
+
+        if (p.type === 'frag') {
+            p.life -= 0.01;
+            if(p.life < 0.2) {
+                for(let j=0; j<6; j++) {
+                    let a = (j/6) * Math.PI * 2;
+                    spawnProjectile(p.x, p.y, Math.cos(a)*5, Math.sin(a)*5, 'red', 5);
+                }
+                projectiles.splice(i,1);
+            }
+        }
+
+        if (p.y < -100 || p.y > canvas.height + 100 || p.x < -100 || p.x > canvas.width + 100) {
+            projectiles.splice(i, 1);
+            continue;
+        }
+
+        // Player shots vs Boss
+        if (p.fromPlayer && activeBoss &&
+            p.x > activeBoss.x && p.x < activeBoss.x + activeBoss.w &&
+            p.y > activeBoss.y && p.y < activeBoss.y + activeBoss.h) {
+            activeBoss.hp -= 3;
+            createParticles(p.x, p.y, '#00ff00', 4);
+            projectiles.splice(i, 1);
+            if (activeBoss.hp <= 0) {
+                createParticles(activeBoss.x + activeBoss.w/2, activeBoss.y + activeBoss.h/2, activeBoss.color, 60);
+                currentBossIndex++;
+                if (currentBossIndex < bosses.length) spawnBoss();
+                else win();
+            }
+            continue;
+        }
+
+        // Boss shots vs Player
+        if (!p.fromPlayer && player.invuln === 0 &&
+            p.x > player.x && p.x < player.x + player.w &&
+            p.y > player.y && p.y < player.y + player.h) {
+           
+            damagePlayer(10);
+            if (p.type === 'sause') player.inverted = 200;
+            projectiles.splice(i, 1);
+        }
+    }
+
+    particles.forEach((p, i) => {
+        p.x += p.vx; p.y += p.vy; p.life -= 0.02;
+        if (p.life <= 0) particles.splice(i, 1);
+    });
+}
+
+function damagePlayer(amt) {
+    if (player.invuln > 0) return;
+    player.hp -= amt; player.invuln = 40;
+    hpFill.style.width = player.hp + '%';
+    hpText.innerText = `${Math.max(0, Math.ceil(player.hp))}/100`;
+    createParticles(player.x + player.w/2, player.y + player.h/2, '#ff0000', 15);
+    if (player.hp <= 0) gameOver();
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Draw Ayush Laser Warning
+    if (activeBoss && activeBoss.beamWarning) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 0, 255, 0.3)';
+        ctx.setLineDash([10, 5]);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(activeBoss.x + activeBoss.w/2, activeBoss.y + activeBoss.h/2);
+        ctx.lineTo(
+            activeBoss.x + activeBoss.w/2 + Math.cos(activeBoss.beamAngle) * 1500,
+            activeBoss.y + activeBoss.h/2 + Math.sin(activeBoss.beamAngle) * 1500
+        );
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    // Draw Ayush Active Beam
+    if (activeBoss && activeBoss.beamActive) {
+        ctx.save();
+        ctx.strokeStyle = '#ff00ff';
+        ctx.lineWidth = 25 + Math.sin(Date.now()*0.1)*5;
+        ctx.shadowBlur = 40; ctx.shadowColor = '#ff00ff';
+        ctx.globalAlpha = activeBoss.beamTimer / 60;
+        ctx.beginPath();
+        ctx.moveTo(activeBoss.x + activeBoss.w/2, activeBoss.y + activeBoss.h/2);
+        ctx.lineTo(
+            activeBoss.x + activeBoss.w/2 + Math.cos(activeBoss.beamAngle) * 1500,
+            activeBoss.y + activeBoss.h/2 + Math.sin(activeBoss.beamAngle) * 1500
+        );
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    // Draw Boss
+    if (activeBoss) {
+        ctx.save();
+        ctx.fillStyle = activeBoss.color;
+        ctx.shadowBlur = 30; ctx.shadowColor = activeBoss.color;
+        ctx.translate(activeBoss.x + activeBoss.w/2, activeBoss.y + activeBoss.h/2);
+        ctx.rotate(Math.sin(activeBoss.timer * 0.05) * 0.1);
+        ctx.fillRect(-activeBoss.w/2, -activeBoss.h/2, activeBoss.w, activeBoss.h);
+        ctx.strokeStyle = 'white'; ctx.lineWidth = 4;
+        ctx.strokeRect(-activeBoss.w/2 - 5, -activeBoss.h/2 - 5, activeBoss.w + 10, activeBoss.h + 10);
+        ctx.fillStyle = 'black';
+        ctx.fillRect(-45, -30, 30, 30); ctx.fillRect(15, -30, 30, 30);
+        ctx.restore();
+        ctx.fillStyle = '#111';
+        ctx.fillRect(activeBoss.x - 20, activeBoss.y - 40, activeBoss.w + 40, 15);
+        ctx.fillStyle = activeBoss.color;
+        ctx.fillRect(activeBoss.x - 20, activeBoss.y - 40, (activeBoss.hp / activeBoss.maxHp) * (activeBoss.w + 40), 15);
+    }
+
+    // Draw Player
+    ctx.save();
+    if (player.invuln > 0 && Math.floor(Date.now()/50)%2 === 0) ctx.globalAlpha = 0.2;
+    let pColor = player.inverted > 0 ? '#fbbf24' : (player.slowed > 0 ? '#7c2d12' : '#00ff00');
+    ctx.fillStyle = pColor;
+    ctx.shadowBlur = 20; ctx.shadowColor = pColor;
+    ctx.fillRect(player.x, player.y, player.w, player.h);
+    ctx.fillStyle = 'black';
+    ctx.fillRect(player.x + 8, player.y + 10, 8, 8); ctx.fillRect(player.x + 24, player.y + 10, 8, 8);
+    ctx.restore();
+
+    // Projectiles
+    projectiles.forEach(p => {
+        ctx.save();
+        ctx.globalAlpha = (p.type === 'gravity' || p.type === 'frag') ? p.life : 1;
+        ctx.fillStyle = p.color;
+        ctx.shadowBlur = 15; ctx.shadowColor = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+        if (p.type === 'gravity') {
+            ctx.strokeStyle = 'white'; ctx.beginPath();
+            ctx.arc(p.x, p.y, p.size + 10, 0, Math.PI * 2); ctx.stroke();
+        }
+        if (p.type === 'frag') {
+            ctx.strokeStyle = 'red'; ctx.lineWidth = 2; ctx.stroke();
+        }
+        ctx.restore();
+    });
+
+    particles.forEach(p => {
+        ctx.globalAlpha = p.life; ctx.fillStyle = p.color;
+        ctx.fillRect(p.x, p.y, p.size, p.size);
+    });
+}
+
+function gameOver() {
+    gameState = 'GAMEOVER';
+    overlay.style.display = 'flex';
+    document.getElementById('overlay-title').innerText = "SYSTEM FAILURE";
+    document.getElementById('overlay-title').style.color = "#ff0000";
+    document.getElementById('overlay-desc').innerHTML = `TERMINATED BY: ${activeBoss.name.toUpperCase()}<br>SLIME RATIO: ${Math.round((currentBossIndex/bosses.length)*100)}%`;
+    startBtn.innerText = "REBOOT SYSTEM";
+}
+
+function win() {
+    gameState = 'WIN'; overlay.style.display = 'flex';
+    document.getElementById('overlay-title').innerText = "SQUAD PURGED";
+    document.getElementById('overlay-title').style.color = "#00ff00";
+    startBtn.innerText = "RE-INITIALIZE";
+}
+
+function loop() {
+    update(); draw();
+    requestAnimationFrame(loop);
+}
+
+window.onload = () => { init(); loop(); };
+window.addEventListener('resize', init);
+</script>
+</body>
+</html>
